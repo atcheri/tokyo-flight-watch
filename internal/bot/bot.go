@@ -58,6 +58,7 @@ var Commands = [][2]string{
 	{"credits", "Crédits SearchApi restants"},
 	{"verifier", "Vérifier un suivi maintenant : /verifier N"},
 	{"bilan", "Résumé d'un suivi : /bilan N"},
+	{"modifier", "Modifier un suivi : /modifier N"},
 	{"pause", "Mettre un suivi en pause : /pause N"},
 	{"reprendre", "Reprendre un suivi : /reprendre N"},
 	{"supprimer", "Supprimer un suivi : /supprimer N"},
@@ -78,6 +79,7 @@ Je surveille les prix aller-retour pour vos dates (via Google Flights) et je vou
 /liste – vos suivis et leur numéro
 /verifier N – vérifier maintenant
 /bilan N – résumé des prix
+/modifier N – changer un suivi (dates, prix cible…)
 /pause N, /reprendre N, /supprimer N
 /credits – crédits SearchApi restants
 /annuler – annuler la saisie en cours
@@ -151,6 +153,8 @@ func (b *Bot) HandleUpdate(ctx context.Context, u notify.Update) {
 		b.showCredits(ctx, user)
 	case "/pause", "/reprendre", "/resume":
 		b.setPaused(ctx, u.ChatID, arg, cmd == "/pause")
+	case "/modifier", "/edit":
+		b.startEdit(ctx, u.ChatID, arg)
 	case "/supprimer", "/delete":
 		b.deleteWatch(ctx, u.ChatID, arg)
 	case "/verifier", "/check":

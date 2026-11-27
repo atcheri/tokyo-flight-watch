@@ -63,6 +63,7 @@ Un service Go unique : il reçoit les messages Telegram (long polling, donc ni d
 - `/cle` : il colle sa clé SearchApi. Le message est supprimé, la clé vérifiée et stockée chiffrée.
 - `/nouveau` : 9 questions (aéroports, dates fixes ou « dans 60-150 jours », durée, escales, prix cibles, vols directs d'une alliance, fréquence). Le coût en requêtes par mois est affiché avant confirmation.
 - `/liste`, `/verifier N`, `/bilan N`, `/pause N`, `/reprendre N`, `/supprimer N`, `/credits`, `/oublier`.
+- `/modifier N` reprend les questions de `/nouveau` avec les réponses actuelles : `=` garde une réponse, `fin` garde toutes les suivantes. Changer les aéroports, les dates, la durée, les escales ou les vols directs remet l'historique des prix à zéro ; changer le nom, les prix cibles ou la fréquence le conserve.
 
 Chaque vérification coûte 1 à 3 requêtes par catégorie selon la largeur de la période, plus 1 par alerte. Avec la clé gratuite (100 requêtes au total), choisissez une période courte et une fréquence de quelques jours.
 

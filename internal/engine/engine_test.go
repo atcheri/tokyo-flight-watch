@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -17,7 +18,7 @@ import (
 
 var today = time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 
-// fakeAPI imitates SearchApi: calendar prices grow with the outbound day, direct flights
+// fakeAPI imitates SerpApi: calendar prices grow with the outbound day, direct flights
 // cost more, and detailed searches return fixed offers.
 type fakeAPI struct {
 	mu           sync.Mutex
@@ -32,14 +33,14 @@ type fakeAPI struct {
 func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if r.Header.Get("Authorization") != "Bearer test-key" || r.URL.Query().Has("api_key") {
+	if r.URL.Query().Get("api_key") != "test-key" || r.Header.Get("Authorization") != "" {
 		f.unauthorized++
 		w.WriteHeader(http.StatusUnauthorized)
 		w.Write([]byte(`{"error":"Invalid API key."}`))
 		return
 	}
-	if r.URL.Path == "/me" {
-		json.NewEncoder(w).Encode(map[string]any{"account": map[string]int{"remaining_credits": f.credits}})
+	if r.URL.Path == "/account.json" {
+		json.NewEncoder(w).Encode(map[string]int{"total_searches_left": f.credits})
 		return
 	}
 	q := map[string]string{}
@@ -48,7 +49,7 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	f.searches = append(f.searches, q)
 	f.credits--
-	direct := q["stops"] == "nonstop"
+	direct := q["stops"] == "1"
 	if f.failAll || (direct && f.failDirect) {
 		w.WriteHeader(http.StatusInternalServerError)
 		w.Write([]byte(`{"error":"boom"}`))
@@ -62,20 +63,27 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var cal []map[string]any
-		out, _ := time.Parse("2006-01-02", q["outbound_date"])
-		outEnd, _ := time.Parse("2006-01-02", q["outbound_date_end"])
-		ret, _ := time.Parse("2006-01-02", q["return_date"])
-		retEnd, _ := time.Parse("2006-01-02", q["return_date_end"])
-		for d, i := out, 0; !d.After(outEnd); d, i = d.AddDate(0, 0, 1), i+1 {
-			for r := ret; !r.After(retEnd); r = r.AddDate(0, 0, 1) {
-				price := 900 + 10*i
-				if direct {
-					price = 1250 + 10*i
-				}
-				cal = append(cal, map[string]any{"departure": d.Format("2006-01-02"), "return": r.Format("2006-01-02"), "price": price})
+		start, _ := time.Parse("2006-01-02", q["date_range_start"])
+		end, _ := time.Parse("2006-01-02", q["date_range_end"])
+		add := func(out, ret time.Time) {
+			price := 900 + 10*out.Day()
+			if direct {
+				price = 1250 + 10*out.Day()
+			}
+			price -= 10 // the first day of December costs 900 (1250 direct)
+			cal = append(cal, map[string]any{"outbound_date": out.Format("2006-01-02"), "return_date": ret.Format("2006-01-02"), "price": price})
+		}
+		if q["fixed_outbound_date"] == "true" {
+			for r := start; !r.After(end); r = r.AddDate(0, 0, 1) {
+				add(start, r)
+			}
+		} else {
+			stay, _ := strconv.Atoi(q["round_trip_days"])
+			for d := start; !d.After(end); d = d.AddDate(0, 0, 1) {
+				add(d, d.AddDate(0, 0, stay))
 			}
 		}
-		json.NewEncoder(w).Encode(map[string]any{"calendar": cal})
+		json.NewEncoder(w).Encode(map[string]any{"prices": cal})
 	case "google_flights":
 		if direct {
 			w.Write([]byte(`{"best_flights":[{"price":1240,"flights":[{"departure_airport":{"id":"FRA"},"arrival_airport":{"id":"HND"},"airline":"Lufthansa","flight_number":"LH 716"}]}],
@@ -122,10 +130,10 @@ func TestRunAlertsThenStaysQuiet(t *testing.T) {
 		t.Fatal(err)
 	}
 	if api.unauthorized > 0 {
-		t.Fatalf("%d request(s) without the Bearer key", api.unauthorized)
+		t.Fatalf("%d request(s) without the api_key parameter", api.unauthorized)
 	}
-	// 1 calendar request per pass (5 days × 2 stays fits one grid) + 1 detail search per alert.
-	if rep.Requests != 4 || rep.CreditsLeft != 96 || len(rep.Deals) != 2 {
+	// 1 calendar request per stay length (2) and pass (2) + 1 detail search per alert.
+	if rep.Requests != 6 || rep.CreditsLeft != 94 || len(rep.Deals) != 2 {
 		t.Fatalf("requests %d, credits %d, deals %+v", rep.Requests, rep.CreditsLeft, rep.Deals)
 	}
 
@@ -141,11 +149,11 @@ func TestRunAlertsThenStaysQuiet(t *testing.T) {
 	// The detail search for the direct alert keeps the calendar filters (both legs).
 	var directDetail map[string]string
 	for _, s := range api.searches {
-		if s["engine"] == "google_flights" && s["stops"] == "nonstop" {
+		if s["engine"] == "google_flights" && s["stops"] == "1" {
 			directDetail = s
 		}
 	}
-	if directDetail["included_airlines"] != "STAR_ALLIANCE" || directDetail["outbound_date"] != "2026-12-01" {
+	if directDetail["include_airlines"] != "STAR_ALLIANCE" || directDetail["outbound_date"] != "2026-12-01" {
 		t.Errorf("direct detail search = %v", directDetail)
 	}
 	if len(rep.Messages) != 1 || !strings.Contains(rep.Messages[0], "Test Tokyo : 2 offre(s) dès 910 €") {
@@ -163,7 +171,7 @@ func TestRunAlertsThenStaysQuiet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rep.Messages) != 0 || rep.Summary != "" || rep.Requests != 2 {
+	if len(rep.Messages) != 0 || rep.Summary != "" || rep.Requests != 4 {
 		t.Fatalf("second run: messages %q, summary %q, requests %d", rep.Messages, rep.Summary, rep.Requests)
 	}
 }
@@ -193,7 +201,7 @@ func TestRunReportsFailures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rep.Warnings) != 1 || !strings.Contains(rep.Messages[len(rep.Messages)-1], "1 requête(s) du calendrier sur 2") {
+	if len(rep.Warnings) != 1 || !strings.Contains(rep.Messages[len(rep.Messages)-1], "2 requête(s) du calendrier sur 4") {
 		t.Fatalf("warnings %q, messages %q", rep.Warnings, rep.Messages)
 	}
 
@@ -215,8 +223,8 @@ func TestRunExpiredAndOverBudget(t *testing.T) {
 	if _, err := Run(context.Background(), cfg, h, client, today, Options{}); err == nil {
 		t.Fatal("a grid costing more than max_requests_per_run must be refused")
 	}
-	if got := ScanCost(cfg, today); got != 2 {
-		t.Fatalf("ScanCost = %d, want 2", got)
+	if got := ScanCost(cfg, today); got != 4 {
+		t.Fatalf("ScanCost = %d, want 4", got)
 	}
 }
 

@@ -11,7 +11,7 @@ func TestLoadRepoConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !c.WatchDirect || c.DirectAirlines != "STAR_ALLIANCE" || c.MaxRequestsPerRun != 8 || c.Name != "Vols Tokyo" {
+	if !c.WatchDirect || c.DirectAirlines != "STAR_ALLIANCE" || c.MaxRequestsPerRun != 30 || c.Name != "Vols Tokyo" {
 		t.Fatalf("unexpected config %+v", c)
 	}
 	if got := c.DirectLabel(); got != "Vol direct Star Alliance" {

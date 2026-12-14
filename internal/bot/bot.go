@@ -1,5 +1,5 @@
 // Package bot is a Telegram bot through which invited people manage their own flight watches.
-// Each user brings their own SearchApi key; the bot runs each watch on its schedule with the
+// Each user brings their own SerpApi key; the bot runs each watch on its schedule with the
 // engine and sends the alerts to the user's chat.
 package bot
 
@@ -54,8 +54,8 @@ const (
 var Commands = [][2]string{
 	{"nouveau", "Créer un suivi de vols"},
 	{"liste", "Voir mes suivis"},
-	{"cle", "Enregistrer ma clé SearchApi"},
-	{"credits", "Crédits SearchApi restants"},
+	{"cle", "Enregistrer ma clé SerpApi"},
+	{"credits", "Crédits SerpApi restants"},
 	{"verifier", "Vérifier un suivi maintenant : /verifier N"},
 	{"bilan", "Résumé d'un suivi : /bilan N"},
 	{"modifier", "Modifier un suivi : /modifier N"},
@@ -71,7 +71,7 @@ const helpText = `✈️ <b>Suivi des prix de vols</b>
 Je surveille les prix aller-retour pour vos dates (via Google Flights) et je vous préviens quand un prix est bas : sous votre prix cible, ou nettement sous le meilleur prix habituel.
 
 <b>Pour commencer</b>
-1. Créez un compte gratuit sur searchapi.io (100 requêtes offertes) et copiez votre clé API.
+1. Créez un compte gratuit sur serpapi.com (250 recherches gratuites par mois) et copiez votre clé API.
 2. /cle pour l'enregistrer (elle est chiffrée, et votre message est supprimé).
 3. /nouveau pour créer un suivi.
 
@@ -81,7 +81,7 @@ Je surveille les prix aller-retour pour vos dates (via Google Flights) et je vou
 /bilan N – résumé des prix
 /modifier N – changer un suivi (dates, prix cible…)
 /pause N, /reprendre N, /supprimer N
-/credits – crédits SearchApi restants
+/credits – crédits SerpApi restants
 /annuler – annuler la saisie en cours
 /oublier – supprimer toutes mes données`
 
@@ -206,7 +206,7 @@ func (b *Bot) saveKey(ctx context.Context, u notify.Update, key string) {
 	credits, err := b.NewClient(key).Credits(ctx)
 	if err != nil {
 		slog.Warn("check api key", "chat", u.ChatID, "err", err)
-		b.reply(ctx, u.ChatID, "❌ SearchApi refuse cette clé. Vérifiez-la sur searchapi.io (API Key), puis renvoyez /cle.")
+		b.reply(ctx, u.ChatID, "❌ SerpApi refuse cette clé. Vérifiez-la sur serpapi.com/manage-api-key, puis renvoyez /cle.")
 		return
 	}
 	sealed, err := b.Box.Seal(key)
@@ -224,7 +224,7 @@ func (b *Bot) saveKey(ctx context.Context, u notify.Update, key string) {
 
 func (b *Bot) apiKey(user store.User) (string, error) {
 	if len(user.APIKey) == 0 {
-		return "", errors.New("aucune clé SearchApi : envoyez /cle")
+		return "", errors.New("aucune clé SerpApi : envoyez /cle")
 	}
 	return b.Box.Open(user.APIKey)
 }
@@ -240,7 +240,7 @@ func (b *Bot) showCredits(ctx context.Context, user store.User) {
 		b.reply(ctx, user.ChatID, "⚠️ Impossible de lire les crédits : "+html.EscapeString(err.Error()))
 		return
 	}
-	b.reply(ctx, user.ChatID, fmt.Sprintf("Crédits SearchApi restants : <b>%d</b>.", credits))
+	b.reply(ctx, user.ChatID, fmt.Sprintf("Crédits SerpApi restants : <b>%d</b>.", credits))
 }
 
 // --- watches
@@ -279,7 +279,7 @@ func (b *Bot) listWatches(ctx context.Context, chatID int64) {
 }
 
 func (b *Bot) describeWatch(w store.Watch) string {
-	cfg, err := config.Parse([]byte(w.Config))
+	cfg, err := watchConfig(w.Config)
 	if err != nil {
 		return fmt.Sprintf("#%d (configuration illisible)", w.ID)
 	}
@@ -410,7 +410,7 @@ func (b *Bot) runWatch(ctx context.Context, w store.Watch, opts engine.Options, 
 		lg.Error("load user", "err", err)
 		return
 	}
-	cfg, err := config.Parse([]byte(w.Config))
+	cfg, err := watchConfig(w.Config)
 	if err != nil {
 		w.Paused = true
 		fail("configuration invalide, suivi mis en pause ("+err.Error()+")", 0)
@@ -440,7 +440,7 @@ func (b *Bot) runWatch(ctx context.Context, w store.Watch, opts engine.Options, 
 	default:
 		w.LastError = ""
 		if rep.Paused {
-			w.LastError = fmt.Sprintf("crédits SearchApi insuffisants (%d)", rep.CreditsLeft)
+			w.LastError = fmt.Sprintf("crédits SerpApi insuffisants (%d)", rep.CreditsLeft)
 			if scheduled {
 				next = now.Add(retryWithoutKey)
 			}
@@ -512,4 +512,14 @@ func paris() *time.Location {
 		return loc
 	}
 	return time.UTC
+}
+
+// watchConfig parses a stored watch configuration. The request limit is the bot's, not the
+// stored one, so that older watches follow a change of the default.
+func watchConfig(data string) (*config.Config, error) {
+	cfg, err := config.Parse([]byte(data))
+	if err == nil {
+		cfg.MaxRequestsPerRun = config.Default().MaxRequestsPerRun
+	}
+	return cfg, err
 }

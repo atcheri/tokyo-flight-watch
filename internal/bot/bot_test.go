@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -49,33 +50,40 @@ func (f *fakeMessenger) last() string {
 	return f.sent[len(f.sent)-1]
 }
 
-// fakeSearchAPI accepts the key "good-key", prices every calendar pair at 900 € (1250 € for
+// fakeSerpAPI accepts the key "good-key", prices every calendar pair at 900 € (1250 € for
 // direct flights) and returns one offer per detailed search.
-func fakeSearchAPI(t *testing.T) *httptest.Server {
+func fakeSerpAPI(t *testing.T) *httptest.Server {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer good-key" {
+		if r.URL.Query().Get("api_key") != "good-key" {
 			w.WriteHeader(http.StatusUnauthorized)
 			w.Write([]byte(`{"error":"Invalid API key."}`))
 			return
 		}
 		q := r.URL.Query()
 		switch {
-		case r.URL.Path == "/me":
-			w.Write([]byte(`{"account":{"remaining_credits":90}}`))
+		case r.URL.Path == "/account.json":
+			w.Write([]byte(`{"total_searches_left":90}`))
 		case q.Get("engine") == "google_flights_calendar":
 			price := 900
-			if q.Get("stops") == "nonstop" {
+			if q.Get("stops") == "1" {
 				price = 1250
 			}
 			var cal []map[string]any
-			out, _ := time.Parse(dateLayout, q.Get("outbound_date"))
-			outEnd, _ := time.Parse(dateLayout, q.Get("outbound_date_end"))
-			for d := out; !d.After(outEnd); d = d.AddDate(0, 0, 1) {
-				for stay := 7; stay <= 8; stay++ {
-					cal = append(cal, map[string]any{"departure": d.Format(dateLayout), "return": d.AddDate(0, 0, stay).Format(dateLayout), "price": price})
+			start, _ := time.Parse(dateLayout, q.Get("date_range_start"))
+			end, _ := time.Parse(dateLayout, q.Get("date_range_end"))
+			add := func(out, ret time.Time) {
+				cal = append(cal, map[string]any{"outbound_date": out.Format(dateLayout), "return_date": ret.Format(dateLayout), "price": price})
+			}
+			if stay, _ := strconv.Atoi(q.Get("round_trip_days")); stay > 0 {
+				for d := start; !d.After(end); d = d.AddDate(0, 0, 1) {
+					add(d, d.AddDate(0, 0, stay))
+				}
+			} else {
+				for r := start; !r.After(end); r = r.AddDate(0, 0, 1) {
+					add(start, r)
 				}
 			}
-			json.NewEncoder(w).Encode(map[string]any{"calendar": cal})
+			json.NewEncoder(w).Encode(map[string]any{"prices": cal})
 		default:
 			w.Write([]byte(`{"best_flights":[{"price":905,"flights":[{"departure_airport":{"id":"FRA"},"arrival_airport":{"id":"IST"},"airline":"Turkish Airlines"},{"departure_airport":{"id":"IST"},"arrival_airport":{"id":"HND"},"airline":"Turkish Airlines"}]}]}`))
 		}
@@ -95,7 +103,7 @@ func newTestBot(t *testing.T, now *time.Time) (*Bot, *fakeMessenger) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	api := fakeSearchAPI(t)
+	api := fakeSerpAPI(t)
 	msg := &fakeMessenger{}
 	return &Bot{
 		Msg: msg, Store: st, Box: box, InviteCode: "sakura",
@@ -133,7 +141,7 @@ func TestBotJourney(t *testing.T) {
 
 	// The key message is deleted, checked and stored encrypted.
 	expect(say("/cle"), "Collez votre clé")
-	expect(say("bad-key"), "SearchApi refuse cette clé")
+	expect(say("bad-key"), "SerpApi refuse cette clé")
 	say("/cle")
 	keyMsg := nextID + 1
 	expect(say("good-key"), "Crédits restants : 90")
@@ -145,23 +153,23 @@ func TestBotJourney(t *testing.T) {
 		t.Fatal("API key stored in clear")
 	}
 
-	// Wizard, with a wrong answer and a too-wide window on the way.
+	// Wizard, with a wrong answer and a too-wide window on the way (24 stay lengths × 171 days).
 	expect(say("/nouveau"), "1/9")
 	expect(say("Tokyo"), "2/9")
 	expect(say("Frankfurt"), "pas un code")
 	expect(say("fra, cgn"), "✓ CGN – Cologne Bonn Airport")
 	expect(say("HND NRT"), "✓ NRT – Narita International Airport")
 	expect(say("dans 30-200 jours"), "5/9")
-	expect(say("7-8"), "6/9")
+	expect(say("7-30"), "6/9")
 	expect(say("1"), "7/9")
 	expect(say("950"), "8/9")
 	expect(say("star"), "Prix cible en € pour ces vols directs")
 	expect(say("1300"), "9/9")
 	expect(say("3"), "trop large")
 	reply := say("01.12.2026-05.12.2026")
-	expect(reply, "FRA/CGN → HND/NRT · départ 01.12.2026–05.12.2026 · 7–8 j")
-	expect(reply, "Coût : 2 requête(s) SearchApi par vérification")
-	expect(reply, "environ <b>20 par mois</b>")
+	expect(reply, "FRA/CGN → HND/NRT · départ 01.12.2026–05.12.2026 · 7–30 j")
+	expect(reply, "Coût : 10 requête(s) SerpApi par vérification")
+	expect(reply, "environ <b>100 par mois</b>")
 	expect(say("oui"), "Suivi n°1 créé")
 
 	// The scheduler runs the new watch and sends the alert and the first summary.
@@ -211,7 +219,7 @@ func TestRunWatchWithoutKeyRetriesLater(t *testing.T) {
 	id, _ := b.Store.CreateWatch(ctx, store.Watch{ChatID: chat, EveryDays: 1, NextRun: now, CreatedAt: now,
 		Config: "name: X\norigins: [FRA]\ndestinations: [HND]\ndeparture_from: 2026-12-01\ndeparture_to: 2026-12-05\nmin_stay_days: 7\nmax_stay_days: 8\n"})
 	b.RunDue(ctx)
-	if !strings.Contains(msg.last(), "aucune clé SearchApi") {
+	if !strings.Contains(msg.last(), "aucune clé SerpApi") {
 		t.Fatalf("reply = %q", msg.last())
 	}
 	w, _ := b.Store.Watch(ctx, chat, id)

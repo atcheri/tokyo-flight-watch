@@ -1,4 +1,4 @@
-// Package engine runs one check of a flight watch: it prices the whole date grid with the
+// Package engine runs one check of a flight watch: it prices every wanted date pair with the
 // price calendar (all airlines, and optionally nonstop flights of the direct airlines), alerts
 // when a category's cheapest price is under its target or clearly below its usual best price,
 // confirms each alert with one detailed search using the same filters, and prepares the
@@ -45,7 +45,7 @@ type Report struct {
 	Paused      bool
 }
 
-// pass is one calendar scan of the date grid for a price category.
+// pass is one calendar scan of the date pairs for a price category.
 type pass struct {
 	kind    string
 	filters flightapi.Filters
@@ -72,9 +72,9 @@ func Today(now time.Time) time.Time {
 	return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 }
 
-// ScanCost is the number of requests one check needs to price the date grid on today.
+// ScanCost is the number of requests one check needs to price the date pairs on today.
 func ScanCost(cfg *config.Config, today time.Time) int {
-	return len(schedule.Windows(cfg, today, flightapi.MaxCalendarCombos)) * len(passes(cfg))
+	return len(schedule.Requests(cfg, today)) * len(passes(cfg))
 }
 
 // Run performs one check of the watch cfg, updating h.
@@ -88,15 +88,15 @@ func Run(ctx context.Context, cfg *config.Config, h *state.History, client *flig
 	startRequests := client.Requests
 	used := func() int { return client.Requests - startRequests }
 	todayStr := today.Format(dateLayout)
-	windows := schedule.Windows(cfg, today, flightapi.MaxCalendarCombos)
-	if len(windows) == 0 {
+	reqs := schedule.Requests(cfg, today)
+	if len(reqs) == 0 {
 		rep.Expired = true
 		return rep, nil
 	}
 	ps := passes(cfg)
-	scanCost := len(windows) * len(ps)
+	scanCost := len(reqs) * len(ps)
 	if scanCost > cfg.MaxRequestsPerRun {
-		return rep, fmt.Errorf("scanning the date grid needs %d requests but max_requests_per_run is %d: "+
+		return rep, fmt.Errorf("scanning the dates needs %d requests but max_requests_per_run is %d: "+
 			"narrow the dates or raise the limit", scanCost, cfg.MaxRequestsPerRun)
 	}
 
@@ -108,14 +108,14 @@ func Run(ctx context.Context, cfg *config.Config, h *state.History, client *flig
 	if credits >= 0 && credits < scanCost {
 		rep.Paused, rep.CreditsLeft = true, credits
 		if h.LastWarning != todayStr {
-			rep.Messages = []string{fmt.Sprintf("⛔ <b>%s en pause</b>\nPlus que %d crédit(s) SearchApi, il en faut %d par vérification. "+
-				"Rechargez le compte SearchApi (ou changez de clé) pour reprendre le suivi.", html.EscapeString(cfg.Name), credits, scanCost)}
+			rep.Messages = []string{fmt.Sprintf("⛔ <b>%s en pause</b>\nPlus que %d crédit(s) SerpApi, il en faut %d par vérification. "+
+				"Rechargez le compte SerpApi (ou changez de clé) pour reprendre le suivi.", html.EscapeString(cfg.Name), credits, scanCost)}
 			h.LastWarning = todayStr
 		}
 		return rep, nil
 	}
 
-	scan, failed, apiNote := scanCalendar(ctx, lg, client, cfg, ps, windows, today)
+	scan, failed, apiNote := scanCalendar(ctx, lg, client, cfg, ps, reqs, today)
 	if failed == scanCost {
 		return rep, fmt.Errorf("all %d calendar requests failed", scanCost)
 	}
@@ -125,10 +125,10 @@ func Run(ctx context.Context, cfg *config.Config, h *state.History, client *flig
 		if credits >= 0 {
 			rep.CreditsLeft = max(credits-used(), 0)
 		}
-		msg := fmt.Sprintf("⚠️ <b>%s</b> : SearchApi n'a renvoyé aucun prix pour ces dates (%d requête(s) utilisée(s)). "+
+		msg := fmt.Sprintf("⚠️ <b>%s</b> : SerpApi n'a renvoyé aucun prix pour ces dates (%d requête(s) utilisée(s)). "+
 			"Vérifiez les aéroports et les dates avec /liste ; le suivi continue.", html.EscapeString(cfg.Name), used())
 		if apiNote != "" {
-			msg += "\nRéponse de SearchApi : <i>" + html.EscapeString(apiNote) + "</i>"
+			msg += "\nRéponse de SerpApi : <i>" + html.EscapeString(apiNote) + "</i>"
 		}
 		rep.Messages = []string{msg}
 		return rep, nil
@@ -174,7 +174,7 @@ func Run(ctx context.Context, cfg *config.Config, h *state.History, client *flig
 		rep.CreditsLeft = max(credits-used(), 0)
 		lastWarned, _ := time.Parse(dateLayout, h.LastWarning)
 		if rep.CreditsLeft < cfg.MinCreditsWarning && today.Sub(lastWarned) >= 7*24*time.Hour {
-			rep.Warnings = append(rep.Warnings, fmt.Sprintf("🪫 Plus que %d crédit(s) SearchApi, soit environ %d vérification(s).",
+			rep.Warnings = append(rep.Warnings, fmt.Sprintf("🪫 Plus que %d crédit(s) SerpApi, soit environ %d vérification(s).",
 				rep.CreditsLeft, rep.CreditsLeft/scanCost))
 			h.LastWarning = todayStr
 		}
@@ -196,19 +196,17 @@ func Run(ctx context.Context, cfg *config.Config, h *state.History, client *flig
 // scanCalendar prices every wanted date pair for each pass. It returns the prices by
 // category, the number of failed requests and the last "no results" message of the API.
 func scanCalendar(ctx context.Context, lg *slog.Logger, client *flightapi.Client, cfg *config.Config, ps []pass,
-	windows []schedule.Window, today time.Time) (scan rules.Scan, failed int, apiNote string) {
+	reqs []schedule.Request, today time.Time) (scan rules.Scan, failed int, apiNote string) {
 	scan = rules.Scan{}
 	for _, p := range ps {
 		prices := map[string]int{}
 		scan[p.kind] = prices
-		for _, w := range windows {
-			outStart, outEnd, retStart, retEnd := w.Dates()
+		for _, rq := range reqs {
+			start, end := rq.Dates()
 			result, err := client.Calendar(ctx, flightapi.CalendarQuery{
-				Filters:       p.filters,
-				OutboundStart: outStart, OutboundEnd: outEnd,
-				ReturnStart: retStart, ReturnEnd: retEnd,
+				Filters: p.filters, Start: start, End: end, StayDays: rq.StayDays,
 			})
-			reqLog := lg.With("kind", p.kind, "outbound", outStart+".."+outEnd, "return", retStart+".."+retEnd)
+			reqLog := lg.With("kind", p.kind, "range", start+".."+end, "stay_days", rq.StayDays)
 			if errors.Is(err, flightapi.ErrNoResults) {
 				reqLog.Warn("calendar request: no results", "err", err)
 				apiNote = strings.TrimPrefix(err.Error(), flightapi.ErrNoResults.Error()+": ")

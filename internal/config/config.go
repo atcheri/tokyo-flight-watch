@@ -66,7 +66,7 @@ func Default() Config {
 		MinImprovementEUR:     30,
 		MinImprovementPercent: 3,
 		AlertExpiryRuns:       3,
-		MaxRequestsPerRun:     8,
+		MaxRequestsPerRun:     30,
 		MinCreditsWarning:     30,
 		SummaryEveryDays:      7,
 	}

@@ -1,4 +1,4 @@
-// Package flightapi queries Google Flights data through SearchApi.io.
+// Package flightapi queries Google Flights data through SerpApi (serpapi.com).
 package flightapi
 
 import (
@@ -14,13 +14,13 @@ import (
 	"time"
 )
 
-// KeyEnv is the environment variable holding the SearchApi key.
-const KeyEnv = "SEARCHAPI_KEY"
+// KeyEnv is the environment variable holding the SerpApi key.
+const KeyEnv = "SERPAPI_KEY"
 
-const baseURL = "https://www.searchapi.io/api/v1"
+const baseURL = "https://serpapi.com"
 
 type Client struct {
-	BaseURL  string // SearchApi base URL, overridable in tests
+	BaseURL  string // SerpApi base URL, overridable in tests
 	APIKey   string
 	HTTP     *http.Client
 	Requests int // billable search requests sent, for quota tracking
@@ -118,32 +118,32 @@ func (c *Client) Search(ctx context.Context, q Query) (*Response, error) {
 	return Parse(body, status)
 }
 
-// CalendarQuery asks for round-trip prices over a grid of outbound × return dates.
-// The grid may hold at most MaxCalendarCombos date pairs.
+// CalendarQuery asks for round-trip prices over a range of dates. With StayDays > 0 it prices
+// every outbound date from Start to End for a stay of StayDays days; with StayDays == 0 it
+// departs on Start and prices every return date up to End.
 type CalendarQuery struct {
 	Filters
-	OutboundStart string
-	OutboundEnd   string
-	ReturnStart   string
-	ReturnEnd     string
+	Start    string
+	End      string
+	StayDays int
 }
-
-const MaxCalendarCombos = 200
 
 type CalendarPrice struct {
-	Departure    string `json:"departure"`
-	Return       string `json:"return"`
-	Price        int    `json:"price"`
-	HasNoFlights bool   `json:"has_no_flights"`
+	Departure string `json:"outbound_date"`
+	Return    string `json:"return_date"`
+	Price     int    `json:"price"`
 }
 
-// Calendar returns the cheapest price for each date pair of the grid.
+// Calendar returns the cheapest price for each date pair of the range.
 func (c *Client) Calendar(ctx context.Context, q CalendarQuery) ([]CalendarPrice, error) {
 	params := q.Filters.params("google_flights_calendar")
-	params.Set("outbound_date", q.OutboundStart)
-	params.Set("outbound_date_end", q.OutboundEnd)
-	params.Set("return_date", q.ReturnStart)
-	params.Set("return_date_end", q.ReturnEnd)
+	params.Set("date_range_start", q.Start)
+	params.Set("date_range_end", q.End)
+	if q.StayDays > 0 {
+		params.Set("round_trip_days", strconv.Itoa(q.StayDays))
+	} else {
+		params.Set("fixed_outbound_date", "true")
+	}
 	body, status, err := c.get(ctx, "/search", params, true)
 	if err != nil {
 		return nil, err
@@ -151,9 +151,9 @@ func (c *Client) Calendar(ctx context.Context, q CalendarQuery) ([]CalendarPrice
 	return ParseCalendar(body, status)
 }
 
-// Credits returns the account's remaining search credits.
+// Credits returns the account's remaining searches. The account API is not billed.
 func (c *Client) Credits(ctx context.Context) (int, error) {
-	body, status, err := c.get(ctx, "/me", url.Values{}, false)
+	body, status, err := c.get(ctx, "/account.json", url.Values{}, false)
 	if err != nil {
 		return 0, err
 	}
@@ -163,8 +163,8 @@ func (c *Client) Credits(ctx context.Context) (int, error) {
 func (f Filters) params(engine string) url.Values {
 	params := url.Values{
 		"engine":       {engine},
-		"flight_type":  {"round_trip"},
-		"travel_class": {"economy"},
+		"type":         {"1"}, // round trip
+		"travel_class": {"1"}, // economy
 		"departure_id": {strings.Join(f.Origins, ",")},
 		"arrival_id":   {strings.Join(f.Destinations, ",")},
 		"adults":       {strconv.Itoa(f.Adults)},
@@ -172,32 +172,42 @@ func (f Filters) params(engine string) url.Values {
 		"gl":           {"de"},
 		"hl":           {"fr"},
 	}
-	if stops := []string{"nonstop", "one_stop_or_fewer", "two_stops_or_fewer"}; f.MaxStops >= 0 && f.MaxStops < len(stops) {
-		params.Set("stops", stops[f.MaxStops])
+	// SerpApi: 1 nonstop, 2 one stop or fewer, 3 two stops or fewer (0 is any number).
+	if f.MaxStops >= 0 && f.MaxStops <= 2 {
+		params.Set("stops", strconv.Itoa(f.MaxStops+1))
 	}
 	if f.IncludedAirlines != "" {
-		params.Set("included_airlines", f.IncludedAirlines)
+		params.Set("include_airlines", f.IncludedAirlines)
 	}
 	return params
 }
 
 func (c *Client) get(ctx context.Context, path string, params url.Values, billable bool) ([]byte, int, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+path+"?"+params.Encode(), nil)
-	if err != nil {
-		return nil, 0, fmt.Errorf("searchapi: invalid request: %w", err)
+	query := url.Values{}
+	for k, v := range params {
+		query[k] = v
 	}
-	req.Header.Set("Authorization", "Bearer "+c.APIKey)
+	query.Set("api_key", c.APIKey)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+path+"?"+query.Encode(), nil)
+	if err != nil {
+		return nil, 0, errors.New("serpapi: invalid request") // the URL contains the key
+	}
 	if billable {
 		c.Requests++
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return nil, 0, fmt.Errorf("searchapi request failed: %w", err)
+		// A *url.Error quotes the URL, which contains the key: keep only the cause.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		return nil, 0, fmt.Errorf("serpapi request failed: %s", strings.ReplaceAll(err.Error(), c.APIKey, "<key>"))
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, 0, fmt.Errorf("read searchapi response: %w", err)
+		return nil, 0, fmt.Errorf("read serpapi response: %w", err)
 	}
 	return body, resp.StatusCode, nil
 }
@@ -215,8 +225,8 @@ func Parse(body []byte, status int) (*Response, error) {
 
 func ParseCalendar(body []byte, status int) ([]CalendarPrice, error) {
 	var r struct {
-		Calendar []CalendarPrice `json:"calendar"`
-		Error    string          `json:"error"`
+		Prices []CalendarPrice `json:"prices"`
+		Error  string          `json:"error"`
 	}
 	if err := json.Unmarshal(body, &r); err != nil {
 		return nil, fmt.Errorf("decode calendar (status %d): %w", status, err)
@@ -227,9 +237,9 @@ func ParseCalendar(body []byte, status int) ([]CalendarPrice, error) {
 	if err := checkError(r.Error, status); err != nil {
 		return nil, err
 	}
-	prices := r.Calendar[:0]
-	for _, p := range r.Calendar {
-		if !p.HasNoFlights && p.Price > 0 {
+	prices := r.Prices[:0]
+	for _, p := range r.Prices {
+		if p.Price > 0 {
 			prices = append(prices, p)
 		}
 	}
@@ -238,10 +248,8 @@ func ParseCalendar(body []byte, status int) ([]CalendarPrice, error) {
 
 func ParseCredits(body []byte, status int) (int, error) {
 	var r struct {
-		Account struct {
-			RemainingCredits *int `json:"remaining_credits"`
-		} `json:"account"`
-		Error string `json:"error"`
+		SearchesLeft *int   `json:"total_searches_left"`
+		Error        string `json:"error"`
 	}
 	if err := json.Unmarshal(body, &r); err != nil {
 		return 0, fmt.Errorf("decode account (status %d): %w", status, err)
@@ -249,10 +257,10 @@ func ParseCredits(body []byte, status int) (int, error) {
 	if err := checkError(r.Error, status); err != nil {
 		return 0, err
 	}
-	if r.Account.RemainingCredits == nil {
-		return 0, fmt.Errorf("account response has no remaining_credits")
+	if r.SearchesLeft == nil {
+		return 0, fmt.Errorf("account response has no total_searches_left")
 	}
-	return *r.Account.RemainingCredits, nil
+	return *r.SearchesLeft, nil
 }
 
 // ErrNoResults means Google Flights had no price for the query: not a failure, but worth reporting.

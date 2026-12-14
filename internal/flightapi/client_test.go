@@ -1,7 +1,9 @@
 package flightapi
 
 import (
+	"context"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -21,10 +23,10 @@ func TestParsePriceRangeFormats(t *testing.T) {
 }
 
 func TestParseCalendar(t *testing.T) {
-	body := `{"calendar":[
-		{"departure":"2027-03-22","return":"2027-04-01","price":1213},
-		{"departure":"2027-03-22","return":"2027-04-02","has_no_flights":true},
-		{"departure":"2027-03-23","return":"2027-04-02","price":1189,"is_lowest_price":true}
+	body := `{"search_metadata":{"status":"Success"},"prices":[
+		{"outbound_date":"2027-03-22","return_date":"2027-04-01","price":1213},
+		{"outbound_date":"2027-03-22","return_date":"2027-04-02"},
+		{"outbound_date":"2027-03-23","return_date":"2027-04-02","price":1189,"low_price":true}
 	]}`
 	prices, err := ParseCalendar([]byte(body), http.StatusOK)
 	if err != nil {
@@ -39,19 +41,32 @@ func TestParseCalendar(t *testing.T) {
 }
 
 func TestParseCredits(t *testing.T) {
-	body := `{"account":{"current_month_usage":52,"monthly_allowance":100,"remaining_credits":48},"api_usage":{}}`
+	body := `{"plan_name":"Free Plan","searches_per_month":250,"plan_searches_left":48,"extra_credits":0,"total_searches_left":48}`
 	if got, err := ParseCredits([]byte(body), http.StatusOK); err != nil || got != 48 {
 		t.Fatalf("ParseCredits = %d, %v", got, err)
 	}
-	if _, err := ParseCredits([]byte(`{"account":{}}`), http.StatusOK); err == nil {
-		t.Fatal("missing remaining_credits must be an error")
+	if _, err := ParseCredits([]byte(`{}`), http.StatusOK); err == nil {
+		t.Fatal("missing total_searches_left must be an error")
 	}
 }
 
 func TestFiltersParams(t *testing.T) {
 	p := Filters{Origins: []string{"FRA", "CGN"}, Destinations: []string{"HND"}, Adults: 1, MaxStops: 0,
 		IncludedAirlines: "STAR_ALLIANCE"}.params("google_flights")
-	if p.Get("stops") != "nonstop" || p.Get("included_airlines") != "STAR_ALLIANCE" || p.Get("departure_id") != "FRA,CGN" || p.Has("api_key") {
+	if p.Get("stops") != "1" || p.Get("include_airlines") != "STAR_ALLIANCE" || p.Get("departure_id") != "FRA,CGN" ||
+		p.Get("type") != "1" || p.Has("api_key") {
 		t.Fatalf("params = %v", p)
+	}
+	if p := (Filters{MaxStops: 2}).params("google_flights"); p.Get("stops") != "3" {
+		t.Fatalf("two stops or fewer = %q, want 3", p.Get("stops"))
+	}
+}
+
+func TestTransportErrorHidesKey(t *testing.T) {
+	c := NewClient("secret-key")
+	c.BaseURL = "http://127.0.0.1:1" // nothing listens there
+	_, err := c.Credits(context.Background())
+	if err == nil || strings.Contains(err.Error(), "secret-key") || !strings.Contains(err.Error(), "serpapi request failed") {
+		t.Fatalf("err = %v", err)
 	}
 }

@@ -44,7 +44,7 @@ const (
 )
 
 var prompts = map[string]string{
-	stepKey: "Collez votre clé API SearchApi (page « API Key » sur searchapi.io). " +
+	stepKey: "Collez votre clé API SerpApi (page « Api Key » sur serpapi.com/manage-api-key). " +
 		"Je supprimerai votre message aussitôt et la clé sera stockée chiffrée.",
 	stepName:         "1/9 – Quel nom pour ce suivi ? (par exemple <i>Tokyo printemps</i>)",
 	stepOrigins:      "2/9 – Aéroports de départ ? Codes à 3 lettres, par exemple <code>FRA, CGN, DUS</code>",
@@ -59,7 +59,7 @@ var prompts = map[string]string{
 	stepDirect: "8/9 – Surveiller aussi les <b>vols directs</b> (aller et retour) d'une alliance ? " +
 		"<code>star</code>, <code>oneworld</code>, <code>skyteam</code> ou <code>non</code>",
 	stepTargetDirect: "8/9 – Prix cible en € pour ces vols directs ? (ou <code>non</code>)",
-	stepEvery:        "9/9 – Vérifier tous les combien de jours ? (1 à 7 ; chaque vérification consomme des crédits SearchApi)",
+	stepEvery:        "9/9 – Vérifier tous les combien de jours ? (1 à 7 ; chaque vérification consomme des crédits SerpApi)",
 }
 
 func (b *Bot) startWizard(ctx context.Context, user store.User) {
@@ -75,7 +75,7 @@ func (b *Bot) startWizard(ctx context.Context, user store.User) {
 	}
 	intro := "Créons un suivi. /annuler à tout moment.\n\n"
 	if len(user.APIKey) == 0 {
-		intro = "ℹ️ Pensez à enregistrer votre clé SearchApi avec /cle, sans quoi le suivi ne pourra pas tourner.\n\n" + intro
+		intro = "ℹ️ Pensez à enregistrer votre clé SerpApi avec /cle, sans quoi le suivi ne pourra pas tourner.\n\n" + intro
 	}
 	b.setWizard(ctx, user.ChatID, &wizard{Step: stepName, Draft: config.Default()})
 	b.reply(ctx, user.ChatID, intro+prompts[stepName])
@@ -370,7 +370,7 @@ func (b *Bot) recap(wz wizard) (text string, ok bool) {
 	}
 
 	return fmt.Sprintf("<b>%s</b>\n%s\n\nAlerte si : %s.\nVérification tous les %d jour(s), résumé tous les %d jours.\n\n"+
-		"Coût : %d requête(s) SearchApi par vérification (+1 par alerte), soit environ <b>%d par mois</b>.\n\n%s",
+		"Coût : %d requête(s) SerpApi par vérification (+1 par alerte), soit environ <b>%d par mois</b>.\n\n%s",
 		html.EscapeString(cfg.Name), html.EscapeString(cfg.Describe()), strings.Join(rules, " ; "),
 		wz.EveryDays, cfg.SummaryEveryDays, cost, perMonth, question), true
 }
@@ -404,7 +404,7 @@ func (b *Bot) startEdit(ctx context.Context, chatID int64, arg string) {
 	if !ok {
 		return
 	}
-	cfg, err := config.Parse([]byte(w.Config))
+	cfg, err := watchConfig(w.Config)
 	if err != nil {
 		b.reply(ctx, chatID, fmt.Sprintf("La configuration du suivi n°%d est illisible : supprimez-le avec /supprimer %d et recréez-le.", w.ID, w.ID))
 		return
@@ -432,7 +432,7 @@ func (b *Bot) updateWatch(ctx context.Context, chatID int64, wz wizard) {
 		b.reply(ctx, chatID, "⚠️ Erreur interne, réessayez plus tard.")
 		return
 	}
-	old, oldErr := config.Parse([]byte(w.Config))
+	old, oldErr := watchConfig(w.Config)
 	searchChanged := oldErr != nil || searchKey(*old) != searchKey(wz.Draft)
 	everyChanged := w.EveryDays != wz.EveryDays
 	now := b.now()

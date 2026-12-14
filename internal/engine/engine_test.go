@@ -18,7 +18,7 @@ import (
 
 var today = time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 
-// fakeAPI imitates SerpApi: calendar prices grow with the outbound day, direct flights
+// fakeAPI imitates the flight API: calendar prices grow with the outbound day, direct flights
 // cost more, and detailed searches return fixed offers.
 type fakeAPI struct {
 	mu           sync.Mutex

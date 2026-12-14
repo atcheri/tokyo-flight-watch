@@ -14,8 +14,15 @@ import (
 	"time"
 )
 
-// KeyEnv is the environment variable holding the SerpApi key.
-const KeyEnv = "SERPAPI_KEY"
+// KeyEnv is the environment variable holding the API key.
+const KeyEnv = "FLIGHT_API_KEY"
+
+// Where users create an account and find their key. The rest of the program names no provider.
+const (
+	SignupURL = "https://serpapi.com"
+	KeyURL    = "https://serpapi.com/manage-api-key"
+	FreePlan  = "250 recherches gratuites par mois"
+)
 
 const baseURL = "https://serpapi.com"
 
@@ -151,13 +158,32 @@ func (c *Client) Calendar(ctx context.Context, q CalendarQuery) ([]CalendarPrice
 	return ParseCalendar(body, status)
 }
 
-// Credits returns the account's remaining searches. The account API is not billed.
-func (c *Client) Credits(ctx context.Context) (int, error) {
+// Account describes the API account. Counts the API does not report are 0.
+type Account struct {
+	PlanName         string `json:"plan_name"`
+	SearchesPerMonth int    `json:"searches_per_month"`
+	ThisMonthUsage   int    `json:"this_month_usage"`
+	SearchesLeft     *int   `json:"total_searches_left"`
+	RateLimitPerHour int    `json:"account_rate_limit_per_hour"`
+	ThisHourSearches int    `json:"this_hour_searches"`
+}
+
+// Account returns the account's plan and usage. The account API is not billed.
+func (c *Client) Account(ctx context.Context) (*Account, error) {
 	body, status, err := c.get(ctx, "/account.json", url.Values{}, false)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAccount(body, status)
+}
+
+// Credits returns the account's remaining searches.
+func (c *Client) Credits(ctx context.Context) (int, error) {
+	acc, err := c.Account(ctx)
 	if err != nil {
 		return 0, err
 	}
-	return ParseCredits(body, status)
+	return *acc.SearchesLeft, nil
 }
 
 func (f Filters) params(engine string) url.Values {
@@ -190,7 +216,7 @@ func (c *Client) get(ctx context.Context, path string, params url.Values, billab
 	query.Set("api_key", c.APIKey)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+path+"?"+query.Encode(), nil)
 	if err != nil {
-		return nil, 0, errors.New("serpapi: invalid request") // the URL contains the key
+		return nil, 0, errors.New("flight api: invalid request") // the URL contains the key
 	}
 	if billable {
 		c.Requests++
@@ -202,12 +228,12 @@ func (c *Client) get(ctx context.Context, path string, params url.Values, billab
 		if errors.As(err, &ue) {
 			err = ue.Err
 		}
-		return nil, 0, fmt.Errorf("serpapi request failed: %s", strings.ReplaceAll(err.Error(), c.APIKey, "<key>"))
+		return nil, 0, fmt.Errorf("flight api request failed: %s", strings.ReplaceAll(err.Error(), c.APIKey, "<key>"))
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, 0, fmt.Errorf("read serpapi response: %w", err)
+		return nil, 0, fmt.Errorf("read flight api response: %w", err)
 	}
 	return body, resp.StatusCode, nil
 }
@@ -246,21 +272,21 @@ func ParseCalendar(body []byte, status int) ([]CalendarPrice, error) {
 	return prices, nil
 }
 
-func ParseCredits(body []byte, status int) (int, error) {
+func ParseAccount(body []byte, status int) (*Account, error) {
 	var r struct {
-		SearchesLeft *int   `json:"total_searches_left"`
-		Error        string `json:"error"`
+		Account
+		Error string `json:"error"`
 	}
 	if err := json.Unmarshal(body, &r); err != nil {
-		return 0, fmt.Errorf("decode account (status %d): %w", status, err)
+		return nil, fmt.Errorf("decode account (status %d): %w", status, err)
 	}
 	if err := checkError(r.Error, status); err != nil {
-		return 0, err
+		return nil, err
 	}
 	if r.SearchesLeft == nil {
-		return 0, fmt.Errorf("account response has no total_searches_left")
+		return nil, fmt.Errorf("account response has no total_searches_left")
 	}
-	return *r.SearchesLeft, nil
+	return &r.Account, nil
 }
 
 // ErrNoResults means Google Flights had no price for the query: not a failure, but worth reporting.

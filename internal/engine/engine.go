@@ -108,8 +108,8 @@ func Run(ctx context.Context, cfg *config.Config, h *state.History, client *flig
 	if credits >= 0 && credits < scanCost {
 		rep.Paused, rep.CreditsLeft = true, credits
 		if h.LastWarning != todayStr {
-			rep.Messages = []string{fmt.Sprintf("⛔ <b>%s en pause</b>\nPlus que %d crédit(s) SerpApi, il en faut %d par vérification. "+
-				"Rechargez le compte SerpApi (ou changez de clé) pour reprendre le suivi.", html.EscapeString(cfg.Name), credits, scanCost)}
+			rep.Messages = []string{fmt.Sprintf("⛔ <b>%s en pause</b>\nPlus que %d crédit(s) API, il en faut %d par vérification. "+
+				"Rechargez le compte API (ou changez de clé avec /cle) pour reprendre le suivi.", html.EscapeString(cfg.Name), credits, scanCost)}
 			h.LastWarning = todayStr
 		}
 		return rep, nil
@@ -125,10 +125,10 @@ func Run(ctx context.Context, cfg *config.Config, h *state.History, client *flig
 		if credits >= 0 {
 			rep.CreditsLeft = max(credits-used(), 0)
 		}
-		msg := fmt.Sprintf("⚠️ <b>%s</b> : SerpApi n'a renvoyé aucun prix pour ces dates (%d requête(s) utilisée(s)). "+
+		msg := fmt.Sprintf("⚠️ <b>%s</b> : l'API n'a renvoyé aucun prix pour ces dates (%d requête(s) utilisée(s)). "+
 			"Vérifiez les aéroports et les dates avec /liste ; le suivi continue.", html.EscapeString(cfg.Name), used())
 		if apiNote != "" {
-			msg += "\nRéponse de SerpApi : <i>" + html.EscapeString(apiNote) + "</i>"
+			msg += "\nRéponse de l'API : <i>" + html.EscapeString(apiNote) + "</i>"
 		}
 		rep.Messages = []string{msg}
 		return rep, nil
@@ -174,7 +174,7 @@ func Run(ctx context.Context, cfg *config.Config, h *state.History, client *flig
 		rep.CreditsLeft = max(credits-used(), 0)
 		lastWarned, _ := time.Parse(dateLayout, h.LastWarning)
 		if rep.CreditsLeft < cfg.MinCreditsWarning && today.Sub(lastWarned) >= 7*24*time.Hour {
-			rep.Warnings = append(rep.Warnings, fmt.Sprintf("🪫 Plus que %d crédit(s) SerpApi, soit environ %d vérification(s).",
+			rep.Warnings = append(rep.Warnings, fmt.Sprintf("🪫 Plus que %d crédit(s) API, soit environ %d vérification(s).",
 				rep.CreditsLeft, rep.CreditsLeft/scanCost))
 			h.LastWarning = todayStr
 		}

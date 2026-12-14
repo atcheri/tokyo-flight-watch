@@ -20,7 +20,7 @@ type Store struct {
 type User struct {
 	ChatID    int64
 	Name      string
-	APIKey    []byte // encrypted SerpApi key, nil if not set
+	APIKey    []byte // encrypted flight API key, nil if not set
 	Wizard    string // JSON state of an ongoing conversation, empty if none
 	CreatedAt time.Time
 }

@@ -31,7 +31,7 @@ min_improvement_eur: 30
 min_improvement_percent: 3
 alert_expiry_runs: 3
 
-# Quota SerpApi : le calendrier des prix donne une durée de séjour par requête, donc un
+# Quota de l'API : le calendrier des prix donne une durée de séjour par requête, donc un
 # lancement = 1 requête par durée de séjour (ou par jour de départ si c'est moins) et par
 # catégorie (11 × 2 = 22 ici avec watch_direct), plus une recherche détaillée par alerte.
 max_requests_per_run: 30

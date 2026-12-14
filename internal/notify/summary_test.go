@@ -18,7 +18,7 @@ func TestRenderSummary(t *testing.T) {
 	})
 	for _, want := range []string{
 		"275 combinaisons", "<b>1099 €</b> · 2027-03-26 → 2027-04-08 (13 j)", "↘️ -51 €",
-		"Meilleur prix habituel : 1080 €", "Crédits SerpApi restants : 40 (≈ 6 lancements)", "56 requête(s)", `href="https://x?a=1&amp;b=2"`,
+		"Meilleur prix habituel : 1080 €", "Crédits API restants : 40 (≈ 6 lancements)", "56 requête(s)", `href="https://x?a=1&amp;b=2"`,
 	} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("summary missing %q:\n%s", want, msg)

@@ -50,9 +50,9 @@ func (f *fakeMessenger) last() string {
 	return f.sent[len(f.sent)-1]
 }
 
-// fakeSerpAPI accepts the key "good-key", prices every calendar pair at 900 € (1250 € for
+// fakeFlightAPI accepts the key "good-key", prices every calendar pair at 900 € (1250 € for
 // direct flights) and returns one offer per detailed search.
-func fakeSerpAPI(t *testing.T) *httptest.Server {
+func fakeFlightAPI(t *testing.T) *httptest.Server {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("api_key") != "good-key" {
 			w.WriteHeader(http.StatusUnauthorized)
@@ -103,7 +103,7 @@ func newTestBot(t *testing.T, now *time.Time) (*Bot, *fakeMessenger) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	api := fakeSerpAPI(t)
+	api := fakeFlightAPI(t)
 	msg := &fakeMessenger{}
 	return &Bot{
 		Msg: msg, Store: st, Box: box, InviteCode: "sakura",
@@ -141,7 +141,7 @@ func TestBotJourney(t *testing.T) {
 
 	// The key message is deleted, checked and stored encrypted.
 	expect(say("/cle"), "Collez votre clé")
-	expect(say("bad-key"), "SerpApi refuse cette clé")
+	expect(say("bad-key"), "Cette clé est refusée")
 	say("/cle")
 	keyMsg := nextID + 1
 	expect(say("good-key"), "Crédits restants : 90")
@@ -168,7 +168,7 @@ func TestBotJourney(t *testing.T) {
 	expect(say("3"), "trop large")
 	reply := say("01.12.2026-05.12.2026")
 	expect(reply, "FRA/CGN → HND/NRT · départ 01.12.2026–05.12.2026 · 7–30 j")
-	expect(reply, "Coût : 10 requête(s) SerpApi par vérification")
+	expect(reply, "Coût : 10 requête(s) API par vérification")
 	expect(reply, "environ <b>100 par mois</b>")
 	expect(say("oui"), "Suivi n°1 créé")
 
@@ -219,7 +219,7 @@ func TestRunWatchWithoutKeyRetriesLater(t *testing.T) {
 	id, _ := b.Store.CreateWatch(ctx, store.Watch{ChatID: chat, EveryDays: 1, NextRun: now, CreatedAt: now,
 		Config: "name: X\norigins: [FRA]\ndestinations: [HND]\ndeparture_from: 2026-12-01\ndeparture_to: 2026-12-05\nmin_stay_days: 7\nmax_stay_days: 8\n"})
 	b.RunDue(ctx)
-	if !strings.Contains(msg.last(), "aucune clé SerpApi") {
+	if !strings.Contains(msg.last(), "aucune clé API") {
 		t.Fatalf("reply = %q", msg.last())
 	}
 	w, _ := b.Store.Watch(ctx, chat, id)

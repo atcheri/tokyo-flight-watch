@@ -29,7 +29,7 @@ type Summary struct {
 	RequestsWk  int // API requests over the last 7 days
 	AlertsWk    int
 	DaysTracked int
-	Credits     int // remaining SerpApi credits, -1 if unknown
+	Credits     int // remaining API credits, -1 if unknown
 	PerRun      int // requests used by one run
 }
 
@@ -61,7 +61,7 @@ func RenderSummary(s Summary) string {
 	fmt.Fprintf(&b, "\n7 derniers jours : %d alerte(s), %d requête(s) API sur %d jour(s) de suivi.",
 		s.AlertsWk, s.RequestsWk, s.DaysTracked)
 	if s.Credits >= 0 {
-		fmt.Fprintf(&b, "\nCrédits SerpApi restants : %d", s.Credits)
+		fmt.Fprintf(&b, "\nCrédits API restants : %d", s.Credits)
 		if s.PerRun > 0 {
 			fmt.Fprintf(&b, " (≈ %d lancements)", s.Credits/s.PerRun)
 		}

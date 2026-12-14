@@ -1,5 +1,5 @@
 // Command bot runs the shared Telegram flight-watch bot: invited users register their own
-// SerpApi key and create watches, which are checked on their schedule.
+// flight API key and create watches, which are checked on their schedule.
 //
 // Environment:
 //

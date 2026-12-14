@@ -9,8 +9,8 @@ import (
 
 func TestParsePriceRangeFormats(t *testing.T) {
 	for name, body := range map[string]string{
-		"serpapi":   `{"price_insights":{"typical_price_range":[950,1400]}}`,
-		"searchapi": `{"price_insights":{"typical_price_range":{"low_price":950,"high_price":1400}}}`,
+		"array":  `{"price_insights":{"typical_price_range":[950,1400]}}`,
+		"object": `{"price_insights":{"typical_price_range":{"low_price":950,"high_price":1400}}}`,
 	} {
 		r, err := Parse([]byte(body), http.StatusOK)
 		if err != nil {
@@ -40,13 +40,19 @@ func TestParseCalendar(t *testing.T) {
 	}
 }
 
-func TestParseCredits(t *testing.T) {
-	body := `{"plan_name":"Free Plan","searches_per_month":250,"plan_searches_left":48,"extra_credits":0,"total_searches_left":48}`
-	if got, err := ParseCredits([]byte(body), http.StatusOK); err != nil || got != 48 {
-		t.Fatalf("ParseCredits = %d, %v", got, err)
+func TestParseAccount(t *testing.T) {
+	body := `{"plan_name":"Free Plan","searches_per_month":250,"plan_searches_left":48,"extra_credits":0,
+		"total_searches_left":48,"this_month_usage":202,"account_rate_limit_per_hour":50,"this_hour_searches":3}`
+	acc, err := ParseAccount([]byte(body), http.StatusOK)
+	if err != nil || *acc.SearchesLeft != 48 || acc.PlanName != "Free Plan" || acc.SearchesPerMonth != 250 ||
+		acc.ThisMonthUsage != 202 || acc.RateLimitPerHour != 50 || acc.ThisHourSearches != 3 {
+		t.Fatalf("ParseAccount = %+v, %v", acc, err)
 	}
-	if _, err := ParseCredits([]byte(`{}`), http.StatusOK); err == nil {
+	if _, err := ParseAccount([]byte(`{}`), http.StatusOK); err == nil {
 		t.Fatal("missing total_searches_left must be an error")
+	}
+	if _, err := ParseAccount([]byte(`{"error":"Invalid API key."}`), http.StatusUnauthorized); err == nil {
+		t.Fatal("an invalid key must be an error")
 	}
 }
 
@@ -66,7 +72,7 @@ func TestTransportErrorHidesKey(t *testing.T) {
 	c := NewClient("secret-key")
 	c.BaseURL = "http://127.0.0.1:1" // nothing listens there
 	_, err := c.Credits(context.Background())
-	if err == nil || strings.Contains(err.Error(), "secret-key") || !strings.Contains(err.Error(), "serpapi request failed") {
+	if err == nil || strings.Contains(err.Error(), "secret-key") || !strings.Contains(err.Error(), "flight api request failed") {
 		t.Fatalf("err = %v", err)
 	}
 }

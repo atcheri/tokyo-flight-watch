@@ -28,7 +28,7 @@ jobs:
 
       - name: Check prices
         env:
-          SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
+          FLIGHT_API_KEY: ${{ secrets.FLIGHT_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           SMTP_USER: ${{ secrets.SMTP_USER }}

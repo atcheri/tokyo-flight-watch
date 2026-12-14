@@ -1,5 +1,5 @@
 // Package bot is a Telegram bot through which invited people manage their own flight watches.
-// Each user brings their own SerpApi key; the bot runs each watch on its schedule with the
+// Each user brings their own flight API key; the bot runs each watch on its schedule with the
 // engine and sends the alerts to the user's chat.
 package bot
 
@@ -55,8 +55,8 @@ const (
 var Commands = [][2]string{
 	{"nouveau", "Créer un suivi de vols"},
 	{"liste", "Voir mes suivis"},
-	{"cle", "Enregistrer ma clé SerpApi"},
-	{"credits", "Crédits SerpApi restants"},
+	{"cle", "Enregistrer ma clé API"},
+	{"credits", "Crédits API restants"},
 	{"verifier", "Vérifier un suivi maintenant : /verifier N"},
 	{"bilan", "Résumé d'un suivi : /bilan N"},
 	{"modifier", "Modifier un suivi : /modifier N"},
@@ -67,12 +67,12 @@ var Commands = [][2]string{
 	{"aide", "Aide"},
 }
 
-const helpText = `✈️ <b>Suivi des prix de vols</b>
+var helpText = `✈️ <b>Suivi des prix de vols</b>
 
 Je surveille les prix aller-retour pour vos dates (via Google Flights) et je vous préviens quand un prix est bas : sous votre prix cible, ou nettement sous le meilleur prix habituel.
 
 <b>Pour commencer</b>
-1. Créez un compte gratuit sur serpapi.com (250 recherches gratuites par mois) et copiez votre clé API.
+1. Créez un compte gratuit sur ` + flightapi.SignupURL + ` (` + flightapi.FreePlan + `) et copiez votre clé API.
 2. /cle pour l'enregistrer (elle est chiffrée, et votre message est supprimé).
 3. /nouveau pour créer un suivi.
 
@@ -82,7 +82,7 @@ Je surveille les prix aller-retour pour vos dates (via Google Flights) et je vou
 /bilan N – résumé des prix
 /modifier N – changer un suivi (dates, prix cible…)
 /pause N, /reprendre N, /supprimer N
-/credits – crédits SerpApi restants
+/credits – crédits API restants
 /annuler – annuler la saisie en cours
 /oublier – supprimer toutes mes données`
 
@@ -207,7 +207,7 @@ func (b *Bot) saveKey(ctx context.Context, u notify.Update, key string) {
 	credits, err := b.NewClient(key).Credits(ctx)
 	if err != nil {
 		slog.Warn("check api key", "chat", u.ChatID, "err", err)
-		b.reply(ctx, u.ChatID, "❌ SerpApi refuse cette clé. Vérifiez-la sur serpapi.com/manage-api-key, puis renvoyez /cle.")
+		b.reply(ctx, u.ChatID, "❌ Cette clé est refusée. Vérifiez-la sur "+flightapi.KeyURL+", puis renvoyez /cle.")
 		return
 	}
 	sealed, err := b.Box.Seal(key)
@@ -225,7 +225,7 @@ func (b *Bot) saveKey(ctx context.Context, u notify.Update, key string) {
 
 func (b *Bot) apiKey(user store.User) (string, error) {
 	if len(user.APIKey) == 0 {
-		return "", errors.New("aucune clé SerpApi : envoyez /cle")
+		return "", errors.New("aucune clé API : envoyez /cle")
 	}
 	return b.Box.Open(user.APIKey)
 }
@@ -241,7 +241,7 @@ func (b *Bot) showCredits(ctx context.Context, user store.User) {
 		b.reply(ctx, user.ChatID, "⚠️ Impossible de lire les crédits : "+html.EscapeString(err.Error()))
 		return
 	}
-	b.reply(ctx, user.ChatID, fmt.Sprintf("Crédits SerpApi restants : <b>%d</b>.", credits))
+	b.reply(ctx, user.ChatID, fmt.Sprintf("Crédits API restants : <b>%d</b>.", credits))
 }
 
 // --- watches
@@ -442,7 +442,7 @@ func (b *Bot) runWatch(ctx context.Context, w store.Watch, opts engine.Options, 
 	default:
 		w.LastError = ""
 		if rep.Paused {
-			w.LastError = fmt.Sprintf("crédits SerpApi insuffisants (%d)", rep.CreditsLeft)
+			w.LastError = fmt.Sprintf("crédits API insuffisants (%d)", rep.CreditsLeft)
 			if scheduled {
 				next = now.Add(retryWithoutKey)
 			}

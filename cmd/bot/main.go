@@ -10,14 +10,26 @@
 //	MAX_WATCHES         watches per user (default 5)
 //	LOG_FORMAT          text (default) or json; LOG_LEVEL: debug, info (default), warn or error
 //	ADMIN_CHAT_ID       Telegram chat that receives error alerts, at most one per hour (optional)
+//	HEALTH_ADDR         address of the health endpoint GET /healthz (default :8080, "off" to disable)
+//	HEARTBEAT_INTERVAL  how often to log a heartbeat line, e.g. 5m (default 5m, 0 to disable)
+//
+// `bot -healthcheck` queries the local health endpoint and exits 0 when healthy, for the
+// Docker health check (the image has no shell, curl or wget).
 package main
 
 import (
 	"context"
+	"errors"
+	"flag"
+	"fmt"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"syscall"
@@ -38,8 +50,20 @@ const (
 	backupsKept      = 7
 )
 
+// version is set at build time with -ldflags "-X main.version=<commit>".
+var version = ""
+
 func main() {
+	healthcheck := flag.Bool("healthcheck", false, "query the local health endpoint and exit 0 when healthy")
+	flag.Parse()
+	healthAddr := envOr("HEALTH_ADDR", ":8080")
+	if *healthcheck {
+		os.Exit(probe(healthAddr))
+	}
+
 	logging.Setup()
+	started := time.Now()
+	slog.Info("bot starting", "version", buildVersion(), "go", runtime.Version(), "pid", os.Getpid())
 	token := mustEnv("TELEGRAM_BOT_TOKEN")
 	invite := mustEnv("INVITE_CODE")
 	box, err := secret.New(mustEnv("BOT_SECRET_KEY"))
@@ -57,6 +81,7 @@ func main() {
 		logging.Fatal("open database", "err", err)
 	}
 	defer st.Close()
+	slog.Info("database opened", "path", filepath.Join(dataDir, "bot.db"))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -74,16 +99,81 @@ func main() {
 	if err := tg.SetCommands(ctx, bot.Commands); err != nil {
 		slog.Warn("set command menu", "err", err)
 	}
+	// Long polling waits up to 50 s per call, then retries 5 s after an error.
+	health := bot.NewHealth(buildVersion(), 3*time.Minute, 3*scheduleInterval+5*time.Minute)
 	b := &bot.Bot{
 		Msg: tg, Store: st, Box: box, InviteCode: invite, MaxWatches: maxWatches,
-		NewClient: flightapi.NewClient,
+		NewClient: flightapi.NewClient, Health: health,
 	}
 
+	heartbeat, err := time.ParseDuration(envOr("HEARTBEAT_INTERVAL", "5m"))
+	if err != nil {
+		logging.Fatal("invalid HEARTBEAT_INTERVAL", "value", os.Getenv("HEARTBEAT_INTERVAL"), "err", err)
+	}
+	if heartbeat > 0 {
+		go health.Heartbeat(ctx, heartbeat)
+	}
+	if healthAddr != "off" {
+		go serveHealth(ctx, healthAddr, health)
+	}
 	go b.Schedule(ctx, scheduleInterval)
 	go backups(ctx, st, filepath.Join(dataDir, "backups"))
-	slog.Info("bot started", "data_dir", dataDir, "schedule_every", scheduleInterval, "error_alerts", adminChat != "")
+	slog.Info("bot started", "version", buildVersion(), "data_dir", dataDir, "schedule_every", scheduleInterval,
+		"max_watches", maxWatches, "error_alerts", adminChat != "", "health_addr", healthAddr, "heartbeat_every", heartbeat,
+		"startup", time.Since(started).Round(time.Millisecond))
 	b.Serve(ctx, tg)
-	slog.Info("bot stopped")
+	slog.Info("bot stopped", "uptime", time.Since(started).Round(time.Second))
+}
+
+// serveHealth runs the health endpoint until ctx is cancelled.
+func serveHealth(ctx context.Context, addr string, h http.Handler) {
+	srv := &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 5 * time.Second}
+	go func() {
+		<-ctx.Done()
+		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		srv.Shutdown(shutdown)
+	}()
+	slog.Info("health endpoint listening", "addr", addr, "path", "/healthz")
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		slog.Error("health endpoint", "addr", addr, "err", err)
+	}
+}
+
+// probe queries the health endpoint on this host and returns the exit status.
+func probe(addr string) int {
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil || addr == "off" {
+		fmt.Fprintln(os.Stderr, "health endpoint disabled or invalid HEALTH_ADDR:", addr)
+		return 1
+	}
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Get("http://127.0.0.1:" + port + "/healthz")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "health check failed:", err)
+		return 1
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		fmt.Fprintln(os.Stderr, "health check: status", resp.Status)
+		return 1
+	}
+	return 0
+}
+
+// buildVersion is the commit the binary was built from, or "unknown".
+func buildVersion() string {
+	if version != "" {
+		return version
+	}
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, s := range info.Settings {
+			if s.Key == "vcs.revision" && len(s.Value) >= 7 {
+				return s.Value[:7]
+			}
+		}
+	}
+	return "unknown"
 }
 
 // backups writes a copy of the database every day and keeps the last few.

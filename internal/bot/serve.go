@@ -26,6 +26,9 @@ func (b *Bot) Serve(ctx context.Context, p Poller) {
 	offset, _ := strconv.ParseInt(stored, 10, 64)
 	for ctx.Err() == nil {
 		updates, err := p.Updates(ctx, offset)
+		if ctx.Err() == nil {
+			b.Health.polled(err)
+		}
 		if err != nil {
 			if ctx.Err() == nil {
 				slog.Warn("telegram updates", "err", err)
@@ -35,6 +38,7 @@ func (b *Bot) Serve(ctx context.Context, p Poller) {
 		}
 		for _, u := range updates {
 			b.handleSafely(ctx, u)
+			b.Health.handled()
 			offset = u.ID + 1
 			if err := b.Store.SetMeta(ctx, offsetKey, strconv.FormatInt(offset, 10)); err != nil {
 				slog.Error("save telegram offset", "err", err)
@@ -56,6 +60,7 @@ func (b *Bot) handleSafely(ctx context.Context, u notify.Update) {
 func (b *Bot) Schedule(ctx context.Context, interval time.Duration) {
 	for ctx.Err() == nil {
 		b.RunDue(ctx)
+		b.Health.scheduleDone()
 		sleep(ctx, interval)
 	}
 }

@@ -2,7 +2,10 @@
 # environment variables below in the Coolify UI.
 services:
   bot:
-    build: .
+    build:
+      context: .
+      args:
+        SOURCE_COMMIT: ${SOURCE_COMMIT:-}
     restart: unless-stopped
     environment:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?set the bot token from @BotFather}
@@ -12,7 +15,18 @@ services:
       LOG_FORMAT: ${LOG_FORMAT:-text}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       ADMIN_CHAT_ID: ${ADMIN_CHAT_ID:-}
+      HEARTBEAT_INTERVAL: ${HEARTBEAT_INTERVAL:-5m}
       DATA_DIR: /data
+    # Health endpoint GET /healthz (JSON, 503 when unhealthy). To query it from outside, give
+    # the service a domain on port 8080 in Coolify.
+    expose:
+      - "8080"
+    healthcheck:
+      test: ["CMD", "/bot", "-healthcheck"]
+      interval: 1m
+      timeout: 10s
+      start_period: 30s
+      retries: 3
     volumes:
       - bot-data:/data
     # Docker keeps container logs forever by default: cap them at 3 × 10 MB.

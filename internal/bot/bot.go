@@ -38,6 +38,7 @@ type Bot struct {
 	InviteCode string
 	MaxWatches int
 	NewClient  func(apiKey string) *flightapi.Client
+	Health     *Health // optional activity tracking for the health endpoint
 	Now        func() time.Time
 
 	runMu sync.Mutex // one watch check at a time
@@ -386,6 +387,7 @@ func (b *Bot) RunDue(ctx context.Context) {
 // runWatch checks one watch, sends the results to its owner and schedules the next check.
 // scheduled is false for checks requested by the user, which keep the current schedule.
 func (b *Bot) runWatch(ctx context.Context, w store.Watch, opts engine.Options, scheduled bool) {
+	b.Health.ranWatch()
 	b.runMu.Lock()
 	defer b.runMu.Unlock()
 	now := b.now()

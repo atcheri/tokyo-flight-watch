@@ -62,7 +62,7 @@ func fakeFlightAPI(t *testing.T) *httptest.Server {
 		q := r.URL.Query()
 		switch {
 		case r.URL.Path == "/account.json":
-			w.Write([]byte(`{"total_searches_left":90}`))
+			w.Write([]byte(`{"plan_name":"Free Plan","searches_per_month":250,"total_searches_left":90,"this_month_usage":160,"account_rate_limit_per_hour":50,"this_hour_searches":2}`))
 		case q.Get("engine") == "google_flights_calendar":
 			price := 900
 			if q.Get("stops") == "1" {

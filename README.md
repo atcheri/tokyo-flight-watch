@@ -63,6 +63,7 @@ Un service Go unique : il reçoit les messages Telegram (long polling, donc ni d
 - `/cle` : il colle sa clé API. Le message est supprimé, la clé vérifiée et stockée chiffrée.
 - `/nouveau` : 9 questions (aéroports, dates fixes ou « dans 60-150 jours », durée, escales, prix cibles, vols directs d'une alliance, fréquence). Le coût en requêtes par mois est affiché avant confirmation.
 - `/liste`, `/verifier N`, `/bilan N`, `/pause N`, `/reprendre N`, `/supprimer N`, `/credits`, `/oublier`.
+- `/sante` (ou `/health`) : état du bot (version, durée de fonctionnement, dernière réception Telegram, dernier passage du planificateur), vérification de la clé API avec l'offre, les recherches restantes et utilisées, et le coût mensuel estimé des suivis. Ne consomme aucune recherche.
 - `/modifier N` reprend les questions de `/nouveau` avec les réponses actuelles : `=` garde une réponse, `fin` garde toutes les suivantes. Changer les aéroports, les dates, la durée, les escales ou les vols directs remet l'historique des prix à zéro ; changer le nom, les prix cibles ou la fréquence le conserve.
 
 Chaque vérification coûte, par catégorie, une requête par durée de séjour (ou par jour de départ si c'est moins), plus 1 par alerte. Avec la clé gratuite (250 recherches par mois), choisissez peu de durées de séjour ou une période courte, et une fréquence de quelques jours.

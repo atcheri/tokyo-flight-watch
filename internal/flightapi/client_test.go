@@ -3,6 +3,7 @@ package flightapi
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -74,5 +75,34 @@ func TestTransportErrorHidesKey(t *testing.T) {
 	_, err := c.Credits(context.Background())
 	if err == nil || strings.Contains(err.Error(), "secret-key") || !strings.Contains(err.Error(), "flight api request failed") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestCalendarRetriesEmptyAnswerWithoutCache(t *testing.T) {
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.URL.Query().Get("no_cache"))
+		if r.URL.Query().Get("no_cache") != "true" {
+			w.Write([]byte(`{"error":"Google Flights Calendar hasn't returned any results for this query."}`))
+			return
+		}
+		w.Write([]byte(`{"prices":[{"outbound_date":"2027-07-22","return_date":"2027-08-09","price":1134}]}`))
+	}))
+	defer srv.Close()
+	c := NewClient("k")
+	c.BaseURL = srv.URL
+	q := CalendarQuery{Filters: Filters{Origins: []string{"FRA"}, Destinations: []string{"HND"}, Adults: 1},
+		Start: "2027-07-22", End: "2027-08-15", StayDays: 18}
+	prices, err := c.Calendar(context.Background(), q)
+	if err != nil || len(prices) != 1 || prices[0].Price != 1134 {
+		t.Fatalf("Calendar = %+v, %v", prices, err)
+	}
+	if len(calls) != 2 || calls[0] != "" || c.Requests != 2 {
+		t.Fatalf("calls (no_cache values) = %q, billed requests = %d", calls, c.Requests)
+	}
+
+	q.Origins = []string{"FRA", "CGN"}
+	if _, err := c.Calendar(context.Background(), q); err == nil || len(calls) != 2 {
+		t.Fatalf("several airports must be refused without a request: %v, %d calls", err, len(calls))
 	}
 }

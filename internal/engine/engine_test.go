@@ -58,7 +58,8 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	switch q["engine"] {
 	case "google_flights_calendar":
-		if f.noResults {
+		// Like the real calendar, several airports on a side give no results.
+		if f.noResults || strings.Contains(q["departure_id"], ",") || strings.Contains(q["arrival_id"], ",") {
 			w.Write([]byte(`{"error":"Google Flights hasn't returned any results for this query."}`))
 			return
 		}
@@ -155,6 +156,14 @@ func TestRunAlertsThenStaysQuiet(t *testing.T) {
 	}
 	if directDetail["include_airlines"] != "STAR_ALLIANCE" || directDetail["outbound_date"] != "2026-12-01" {
 		t.Errorf("direct detail search = %v", directDetail)
+	}
+	// The calendar scans the main pair; the detail searches compare all the airports.
+	for _, s := range api.searches {
+		calendar := s["engine"] == "google_flights_calendar"
+		if calendar && (s["departure_id"] != "FRA" || s["arrival_id"] != "HND") ||
+			!calendar && (s["departure_id"] != "FRA,CGN" || s["arrival_id"] != "HND,NRT") {
+			t.Errorf("%s searched %s → %s", s["engine"], s["departure_id"], s["arrival_id"])
+		}
 	}
 	if len(rep.Messages) != 1 || !strings.Contains(rep.Messages[0], "Test Tokyo : 2 offre(s) dès 910 €") {
 		t.Errorf("messages = %q", rep.Messages)

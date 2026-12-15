@@ -141,9 +141,26 @@ type CalendarPrice struct {
 	Price     int    `json:"price"`
 }
 
-// Calendar returns the cheapest price for each date pair of the range.
+// Calendar returns the cheapest price for each date pair of the range. The calendar takes a
+// single departure and arrival airport: with several, Google returns no results. Google also
+// returns no results now and then for a query that works on the next try, so an empty answer
+// is retried once, bypassing the API's one-hour cache of the empty answer.
 func (c *Client) Calendar(ctx context.Context, q CalendarQuery) ([]CalendarPrice, error) {
+	if len(q.Origins) != 1 || len(q.Destinations) != 1 {
+		return nil, fmt.Errorf("the price calendar takes one departure and one arrival airport, got %v → %v", q.Origins, q.Destinations)
+	}
+	prices, err := c.calendar(ctx, q, false)
+	if errors.Is(err, ErrNoResults) {
+		prices, err = c.calendar(ctx, q, true)
+	}
+	return prices, err
+}
+
+func (c *Client) calendar(ctx context.Context, q CalendarQuery, fresh bool) ([]CalendarPrice, error) {
 	params := q.Filters.params("google_flights_calendar")
+	if fresh {
+		params.Set("no_cache", "true")
+	}
 	params.Set("date_range_start", q.Start)
 	params.Set("date_range_end", q.End)
 	if q.StayDays > 0 {

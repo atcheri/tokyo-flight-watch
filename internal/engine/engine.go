@@ -125,8 +125,9 @@ func Run(ctx context.Context, cfg *config.Config, h *state.History, client *flig
 		if credits >= 0 {
 			rep.CreditsLeft = max(credits-used(), 0)
 		}
-		msg := fmt.Sprintf("⚠️ <b>%s</b> : l'API n'a renvoyé aucun prix pour ces dates (%d requête(s) utilisée(s)). "+
-			"Vérifiez les aéroports et les dates avec /liste ; le suivi continue.", html.EscapeString(cfg.Name), used())
+		msg := fmt.Sprintf("⚠️ <b>%s</b> : l'API n'a renvoyé aucun prix pour ces dates au départ de %s vers %s "+
+			"(%d requête(s) utilisée(s)). Vérifiez les aéroports et les dates avec /liste ; le suivi continue.",
+			html.EscapeString(cfg.Name), cfg.Origins[0], cfg.PreferredDestination, used())
 		if apiNote != "" {
 			msg += "\nRéponse de l'API : <i>" + html.EscapeString(apiNote) + "</i>"
 		}
@@ -193,20 +194,24 @@ func Run(ctx context.Context, cfg *config.Config, h *state.History, client *flig
 	return rep, nil
 }
 
-// scanCalendar prices every wanted date pair for each pass. It returns the prices by
-// category, the number of failed requests and the last "no results" message of the API.
+// scanCalendar prices every wanted date pair for each pass. The calendar takes one airport on
+// each side, so it scans the main pair (first origin → preferred destination); the detailed
+// search of each alert then compares all the airports. It returns the prices by category, the
+// number of failed requests and the last "no results" message of the API.
 func scanCalendar(ctx context.Context, lg *slog.Logger, client *flightapi.Client, cfg *config.Config, ps []pass,
 	reqs []schedule.Request, today time.Time) (scan rules.Scan, failed int, apiNote string) {
 	scan = rules.Scan{}
 	for _, p := range ps {
 		prices := map[string]int{}
 		scan[p.kind] = prices
+		filters := calendarFilters(cfg, p.filters)
 		for _, rq := range reqs {
 			start, end := rq.Dates()
 			result, err := client.Calendar(ctx, flightapi.CalendarQuery{
-				Filters: p.filters, Start: start, End: end, StayDays: rq.StayDays,
+				Filters: filters, Start: start, End: end, StayDays: rq.StayDays,
 			})
-			reqLog := lg.With("kind", p.kind, "range", start+".."+end, "stay_days", rq.StayDays)
+			reqLog := lg.With("kind", p.kind, "pair", filters.Origins[0]+"-"+filters.Destinations[0],
+				"range", start+".."+end, "stay_days", rq.StayDays)
 			if errors.Is(err, flightapi.ErrNoResults) {
 				reqLog.Warn("calendar request: no results", "err", err)
 				apiNote = strings.TrimPrefix(err.Error(), flightapi.ErrNoResults.Error()+": ")
@@ -232,6 +237,13 @@ func scanCalendar(ctx context.Context, lg *slog.Logger, client *flightapi.Client
 		}
 	}
 	return scan, failed, apiNote
+}
+
+// calendarFilters narrows a pass to the main airport pair: the first origin and the preferred destination.
+func calendarFilters(cfg *config.Config, f flightapi.Filters) flightapi.Filters {
+	f.Origins = []string{cfg.Origins[0]}
+	f.Destinations = []string{cfg.PreferredDestination}
+	return f
 }
 
 func anyTitle(cfg *config.Config) string {

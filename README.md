@@ -8,7 +8,7 @@ Surveille les prix aller-retour **FRA / CGN / DUS → Tokyo (HND, NRT)** pour un
 
 ## Fonctionnement d'un lancement
 1. **Crédits** : vérifie le solde de l'API. S'il est insuffisant, le suivi se met en pause et prévient sur Telegram (une fois par jour).
-2. **Scan du calendrier** (`google_flights_calendar`) : toutes les combinaisons de dates sont tarifées, à raison d'une requête par durée de séjour (ou par jour de départ si c'est moins) et par catégorie :
+2. **Scan du calendrier** (`google_flights_calendar`) : toutes les combinaisons de dates sont tarifées, à raison d'une requête par durée de séjour (ou par jour de départ si c'est moins) et par catégorie. Le calendrier n'accepte qu'un aéroport de chaque côté : il est interrogé pour la paire principale (premier aéroport de départ → `preferred_destination`), et la recherche détaillée de chaque alerte compare ensuite tous les aéroports. Une réponse vide est relancée une fois sans le cache de l'API, car Google en renvoie parfois sans raison. Catégories :
    - **toutes compagnies**, au plus `max_stops` escale ;
    - **vols directs** (aller *et* retour) des compagnies `direct_airlines` (Star Alliance), si `watch_direct`.
 3. **Signal** : pour chaque catégorie, le prix le plus bas du jour déclenche une alerte s'il est
